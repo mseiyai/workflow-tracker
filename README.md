@@ -24,6 +24,11 @@ Done: 1
 Open: 3
 ```
 
+## List tasks by status
+
+From the project root, run `python3 -m backend.tasks` to list all tasks.
+Run `python3 -m backend.tasks --status pending` to list only pending tasks.
+
 ## Run the tests
 
 From the project root, run `python3 -m unittest discover -s tests -v`.
