@@ -23,3 +23,7 @@ In progress: 1
 Done: 1
 Open: 3
 ```
+
+## Run the tests
+
+From the project root, run `python3 -m unittest discover -s tests -v`.
