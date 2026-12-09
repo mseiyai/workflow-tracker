@@ -79,3 +79,17 @@ Run `python3 -m backend.tasks --status pending` to list only pending tasks.
 ## Run the tests
 
 From the project root, run `python3 -m unittest discover -s tests -v`.
+
+## PostgreSQL schema and seed
+
+Set `DATABASE_URL` in the shell before running Alembic or the seed command.
+See `.env.example` for a local Psycopg 3 URL. From the project root, after
+reviewing the migration, run the following against your intended database:
+
+```bash
+python -m alembic upgrade head
+python -m backend.seed
+```
+
+The seed command imports the JSON fixture into an empty `tasks` table.
+FastAPI still uses the in-memory store.
