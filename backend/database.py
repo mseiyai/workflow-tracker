@@ -1,7 +1,7 @@
 import os
 
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -9,10 +9,13 @@ class Base(DeclarativeBase):
     pass
 
 
-def database_url() -> str:
+def database_url() -> str | URL:
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError("Set DATABASE_URL to a PostgreSQL connection URL.")
+    name = os.environ.get("DATABASE_NAME")
+    if name:
+        return make_url(url).set(database=name)
     return url
 
 

@@ -2,12 +2,85 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: persist API tasks in PostgreSQL.
+Current lesson: run the API and PostgreSQL with Docker Compose.
 
 Product requirements: docs/product.md
-Current issue: issues/008-api-postgresql.md
+Current issue: issues/009-docker-compose.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
+
+## Run the API and PostgreSQL with Docker Compose
+
+From the project root, copy `.env.example` to `.env` if `.env` does not already
+exist. Set `POSTGRES_PASSWORD` in the ignored `.env` to a URL-safe password
+because Compose inserts it into the API's database URL. For a fresh database,
+you can generate a suitable value with `openssl rand -hex 24`. Keep the same
+password when reusing a volume because PostgreSQL applies it during initial
+database setup.
+
+`POSTGRES_DB` defaults to `workflow_tracker` for PostgreSQL, the API, and the
+seed service. If an existing volume uses a different database name, set
+`POSTGRES_DB` to its exact name in `.env`. The API and seed service pass the
+name to the driver separately from the URL, so names such as `orders?archive`
+work as written. Changing this setting does not rename or create a database
+on an initialized volume.
+
+Validate the configuration and build the API image:
+
+```bash
+docker compose config --quiet
+docker compose build
+```
+
+Start both services and wait for their health checks after reviewing the configuration:
+
+```bash
+docker compose up -d --wait
+docker compose ps
+curl --fail --show-error http://127.0.0.1:8001/health
+docker compose exec api alembic current
+```
+
+Compose waits for PostgreSQL before starting the API container. Its entrypoint
+applies Alembic migrations before launching FastAPI. The API docs are at
+<http://127.0.0.1:8001/docs>, and the local dashboard uses this port by default.
+
+```bash
+docker compose logs -f api db
+docker compose exec api sh
+docker compose down  # Stop and retain the database volume
+```
+
+To load sample tasks, build the API image as shown above and run the one-shot
+seed service. It starts PostgreSQL if needed, waits for it to become healthy,
+and applies migrations before seeding. A PostgreSQL advisory lock ensures
+that the API and seed service apply migrations one at a time. The command
+exits after seeding and leaves any existing tasks alone, so it is safe to run
+again.
+
+```bash
+docker compose --profile tools run --rm seed
+```
+
+To verify persistence on a running stack, create a test task and record its ID:
+
+```bash
+curl --fail --show-error -H 'Content-Type: application/json' \
+  --data '{"title":"Compose persistence check"}' http://127.0.0.1:8001/tasks
+docker compose down
+docker compose up -d --wait
+```
+
+Set `TASK_ID` to the returned ID, then verify that the response has the same
+ID, title, and status. `docker compose down` retains the `postgres_data`
+volume. Avoid `docker compose down -v`, which deletes it.
+
+```bash
+curl --fail --show-error "http://127.0.0.1:8001/tasks/${TASK_ID}"
+```
+
+Run the host tests below and `(cd frontend && npm run build)` to verify the
+existing backend and dashboard. Finish with `git diff --check`.
 
 ## Run the dashboard and API locally
 

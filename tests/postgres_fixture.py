@@ -35,7 +35,8 @@ def setUpModule():
     try:
         with engine.connect() as connection:
             require_test_database(connection.scalar(text("SELECT current_database()")))
-        with patch.dict(os.environ, {"DATABASE_URL": value}):
+        # Migrate the validated test database even if Compose settings are inherited.
+        with patch.dict(os.environ, {"DATABASE_URL": value, "DATABASE_NAME": ""}):
             command.upgrade(Config("alembic.ini"), "head")
     except BaseException:
         engine.dispose()

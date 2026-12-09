@@ -3,9 +3,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateTable
 
-from backend.database import Base, database_url
+import postgres_fixture
+from backend.database import Base, database_engine, database_url
 from backend.db_models import Task
 from backend.seed import seed_tasks
 from postgres_fixture import parse_test_database_url
@@ -29,8 +31,48 @@ class DatabaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
                 database_url()
         url = "postgresql+psycopg:///workflow_tracker"
-        with patch.dict("os.environ", {"DATABASE_URL": url}):
+        with patch.dict("os.environ", {"DATABASE_URL": url}, clear=True):
             self.assertEqual(database_url(), url)
+
+    def test_test_migrations_ignore_inherited_database_name(self):
+        test_name = "workflow_tracker_test"
+        env = {
+            "TEST_DATABASE_URL": f"postgresql+psycopg:///{test_name}",
+            "DATABASE_NAME": "workflow_tracker_dev_recovery",
+        }
+
+        def check_migration_target(_config, _revision):
+            self.assertEqual(make_url(database_url()).database, test_name)
+
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch.object(postgres_fixture, "create_engine") as create_engine,
+            patch.object(postgres_fixture, "PostgresApiTests"),
+            patch.object(postgres_fixture.unittest, "addModuleCleanup"),
+            patch.object(
+                postgres_fixture.command, "upgrade", side_effect=check_migration_target
+            ) as upgrade,
+        ):
+            connection = create_engine.return_value.connect.return_value.__enter__.return_value
+            connection.scalar.return_value = test_name
+            postgres_fixture.setUpModule()
+            upgrade.assert_called_once()
+
+    def test_separate_database_name_is_passed_literally(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "DATABASE_URL": "postgresql+psycopg://workflow_tracker@db:5432/",
+                "DATABASE_NAME": "orders?archive",
+            },
+            clear=True,
+        ):
+            engine = database_engine()
+        self.addCleanup(engine.dispose)
+
+        _, parameters = engine.dialect.create_connect_args(engine.url)
+        self.assertEqual(parameters["dbname"], "orders?archive")
+        self.assertEqual(parameters["host"], "db")
 
     def test_task_schema_compiles_for_postgresql(self):
         table = Base.metadata.tables["tasks"]
