@@ -16,6 +16,22 @@ class ReadApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
 
+    def test_dashboard_cors_allows_only_local_vite_origins(self):
+        for path in ("/tasks", "/summary"):
+            for origin, allowed_origin in (
+                ("http://localhost:5173", "http://localhost:5173"),
+                ("http://127.0.0.1:5173", "http://127.0.0.1:5173"),
+                ("http://localhost:5174", None),
+                ("https://example.com", None),
+            ):
+                with self.subTest(path=path, origin=origin):
+                    response = self.client.get(path, headers={"Origin": origin})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(
+                        response.headers.get("access-control-allow-origin"),
+                        allowed_origin,
+                    )
+
     def test_tasks_preserve_source_order(self):
         expected = [
             {"id": 9, "title": "First entered", "status": "pending"},

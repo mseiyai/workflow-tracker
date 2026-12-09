@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Filter status regression test</title>
+  </head>
+  <body>
+    <!-- With Vite running, open /tests/filter-status.html to run this test. -->
+    <output id="test-result" data-result="pending">Running filter status test…</output>
+    <div id="root"></div>
+    <script type="module">
+      const pending = new Map()
+      window.fetch = (url) => {
+        const { pathname, searchParams } = new URL(url, location.href)
+        if (pathname === '/summary') {
+          return Promise.resolve(Response.json({
+            total: 1, pending: 1, in_progress: 0, done: 0, open: 1,
+          }))
+        }
+        if (pathname !== '/tasks') throw new Error('Unexpected request: ' + pathname)
+        return new Promise((resolve) => {
+          pending.set(searchParams.get('status'), (tasks) => resolve(Response.json(tasks)))
+        })
+      }
+
+      async function waitFor(check, message) {
+        const deadline = performance.now() + 3000
+        while (!check()) {
+          if (performance.now() >= deadline) throw new Error(message)
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+        }
+      }
+
+      const result = document.querySelector('#test-result')
+      const taskStatus = () => document.querySelector('[aria-labelledby="tasks-heading"] > [role="status"]')
+
+      try {
+        await import('/src/main.tsx')
+        await waitFor(() => pending.has(null), 'The initial tasks request did not start')
+        const liveRegion = taskStatus()
+        if (!liveRegion) throw new Error('Task loading has no status region')
+        pending.get(null)([{ id: 1, title: 'Example task', status: 'pending' }])
+        await waitFor(() => document.querySelector('tbody tr'), 'The initial task did not render')
+
+        const done = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Done')
+        done.focus()
+        done.click()
+        await waitFor(() => pending.has('done'), 'The Done request did not start')
+        if (taskStatus() !== liveRegion || !liveRegion.textContent.includes('Loading tasks')) {
+          throw new Error('The filter must reuse the mounted status region for loading')
+        }
+
+        pending.get('done')([])
+        await waitFor(() => document.body.innerText.includes('No tasks found'), 'The empty result did not render')
+        if (taskStatus() !== liveRegion || liveRegion.textContent.trim() !== 'No tasks found.') {
+          throw new Error('The empty result must update the same mounted status region')
+        }
+        if (document.activeElement !== done) throw new Error('Focus moved away from the filter')
+
+        result.dataset.result = 'pass'
+        result.textContent = 'PASS: Filter loading and empty results reuse the same status region.'
+      } catch (error) {
+        result.dataset.result = 'fail'
+        result.textContent = 'FAIL: ' + error.message
+      }
+    </script>
+  </body>
+</html>

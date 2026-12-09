@@ -44,3 +44,13 @@ Zero discovered tests does not count as successful verification.
 - Review the complete diff against the acceptance criteria.
 - Do not mark an issue verified without recording observed evidence.
 - Do not commit, push, merge, or deploy unless explicitly requested.
+
+## Frontend
+
+- React and TypeScript source belongs under frontend/src/.
+- Avoid `any`; define types for API request and response data.
+- Keep HTTP requests outside presentation components.
+- Every remote-data view must account for loading, error, empty, and success states.
+- Do not hard-code task records or summary counts.
+- Run `npm run build` after frontend changes.
+- Do not add frontend dependencies unless the current issue requires them.
