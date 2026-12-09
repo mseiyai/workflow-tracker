@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getSummary, getTasks } from './api'
+import type { FormEvent } from 'react'
+import { createTask, getSummary, getTasks } from './api'
 import type { TaskStatus, TaskSummary } from './types'
 import './App.css'
 
@@ -27,8 +28,15 @@ const statusLabels: Record<TaskFilter, string> = {
 }
 const filters: TaskFilter[] = ['all', 'pending', 'in_progress', 'done']
 
-function useRequest<T>(load: (signal: AbortSignal) => Promise<T>): RequestState<T> {
-  const [response, setResponse] = useState<{ load: typeof load; result: RequestResult<T> } | null>(null)
+function useRequest<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  revision: number,
+): RequestState<T> {
+  const [response, setResponse] = useState<{
+    load: typeof load
+    revision: number
+    result: RequestResult<T>
+  } | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -37,28 +45,80 @@ function useRequest<T>(load: (signal: AbortSignal) => Promise<T>): RequestState<
     load(signal)
       .then((data) => {
         if (!signal.aborted) {
-          setResponse({ load, result: { status: 'ready', data } })
+          setResponse({ load, revision, result: { status: 'ready', data } })
         }
       })
       .catch((error: unknown) => {
         if (!signal.aborted) {
           const message = error instanceof Error ? error.message : 'Request failed.'
-          setResponse({ load, result: { status: 'error', message } })
+          setResponse({ load, revision, result: { status: 'error', message } })
         }
       })
 
     return () => controller.abort()
-  }, [load])
+  }, [load, revision])
 
-  return response?.load === load ? response.result : { status: 'loading' }
+  return response?.load === load && response.revision === revision
+    ? response.result
+    : { status: 'loading' }
 }
 
-function TaskResults({ filter }: { filter: TaskFilter }) {
+function TaskForm({ onCreated }: { onCreated: () => void }) {
+  const [title, setTitle] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const canSubmit = !submitting && title.trim() !== ''
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSubmit) return
+    setSubmitting(true)
+    setError('')
+    setNotice('')
+    try {
+      const task = await createTask(title)
+      setTitle('')
+      setNotice(`Task created: ${task.title}.`)
+      onCreated()
+    } catch (error: unknown) {
+      setError(error instanceof Error ? error.message : 'Request failed.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="create-task-heading">
+      <h2 id="create-task-heading">Create task</h2>
+      <form className="task-form" aria-labelledby="create-task-heading" onSubmit={handleSubmit}>
+        <label htmlFor="task-title">Task title</label>
+        <div className="task-form-controls">
+          <input
+            id="task-title"
+            name="title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            readOnly={submitting}
+            required
+          />
+          <button type="submit" disabled={!canSubmit}>
+            {submitting ? 'Creating…' : 'Create task'}
+          </button>
+        </div>
+        <p role="status">{notice}</p>
+        {error && <p className="request-error" role="alert">Could not create task. {error}</p>}
+      </form>
+    </section>
+  )
+}
+
+function TaskResults({ filter, revision }: { filter: TaskFilter; revision: number }) {
   const load = useCallback(
     (signal: AbortSignal) => getTasks(signal, filter === 'all' ? undefined : filter),
     [filter],
   )
-  const tasks = useRequest(load)
+  const tasks = useRequest(load, revision)
   const empty = tasks.status === 'ready' && tasks.data.length === 0
   const statusMessage = tasks.status === 'loading' ? 'Loading tasks…' : empty ? 'No tasks found.' : ''
 
@@ -98,7 +158,8 @@ function TaskResults({ filter }: { filter: TaskFilter }) {
 
 function App() {
   const [filter, setFilter] = useState<TaskFilter>('all')
-  const summary = useRequest(getSummary)
+  const [revision, setRevision] = useState(0)
+  const summary = useRequest(getSummary, revision)
 
   return (
     <main className="dashboard">
@@ -120,6 +181,7 @@ function App() {
           </dl>
         )}
       </section>
+      <TaskForm onCreated={() => setRevision((current) => current + 1)} />
       <section aria-labelledby="tasks-heading">
         <h2 id="tasks-heading">Tasks</h2>
         <div className="task-filters" role="group" aria-label="Filter tasks by status">
@@ -134,7 +196,7 @@ function App() {
             </button>
           ))}
         </div>
-        <TaskResults filter={filter} />
+        <TaskResults filter={filter} revision={revision} />
       </section>
     </main>
   )

@@ -54,3 +54,13 @@ Zero discovered tests does not count as successful verification.
 - Do not hard-code task records or summary counts.
 - Run `npm run build` after frontend changes.
 - Do not add frontend dependencies unless the current issue requires them.
+
+## API writes
+
+- Validate request bodies with explicit Pydantic models.
+- Declare response models for API resources.
+- Keep HTTP routing separate from storage operations.
+- Give mutable API tests independent state.
+- Until the database issue, API writes must remain in memory.
+- Never write to data/tasks.json from an endpoint.
+- Test successful writes, invalid input, missing resources, and unchanged data.

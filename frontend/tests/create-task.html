@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Create task regression test</title>
+  </head>
+  <body>
+    <!-- With Vite running, open /tests/create-task.html to run this test. -->
+    <output id="test-result" data-result="pending">Running create task test…</output>
+    <div id="root"></div>
+    <script type="module">
+      const posts = []
+      const filters = []
+      const tasks = [{ id: 1, title: 'Delivered order', status: 'done' }]
+      let summaryRequests = 0
+
+      window.fetch = (url, options) => {
+        const { pathname, searchParams } = new URL(url, location.href)
+        if (pathname === '/tasks' && options?.method === 'POST') {
+          return new Promise((resolve, reject) => posts.push({ options, resolve, reject }))
+        }
+        if (pathname === '/summary') {
+          summaryRequests += 1
+          const pending = tasks.length - 1
+          return Promise.resolve(Response.json({
+            total: tasks.length, pending, in_progress: 0, done: 1, open: pending,
+          }))
+        }
+        if (pathname === '/tasks') {
+          const filter = searchParams.get('status')
+          filters.push(filter)
+          return Promise.resolve(Response.json(tasks.filter((task) => !filter || task.status === filter)))
+        }
+        throw new Error('Unexpected request: ' + pathname)
+      }
+
+      function check(condition, message) {
+        if (!condition) throw new Error(message)
+      }
+
+      async function waitFor(condition, message) {
+        const deadline = performance.now() + 3000
+        while (!condition()) {
+          check(performance.now() < deadline, message)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      }
+
+      const result = document.querySelector('#test-result')
+      try {
+        await import('/src/main.tsx')
+        await waitFor(() => document.querySelector('form'), 'Task creation form is missing')
+        const form = document.querySelector('form')
+        const input = form.querySelector('input')
+        const submit = form.querySelector('button[type="submit"]')
+        check(input?.labels?.length && submit, 'The form needs a labeled input and submit button')
+        check(submit.disabled, 'An empty title must not be submitted')
+        document.querySelector('.task-filters button:last-child').click()
+        await waitFor(() => filters.at(-1) === 'done', 'The Done filter did not load')
+
+        const title = '  Prepare invoice  '
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setValue.call(input, title)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        await waitFor(() => !submit.disabled, 'A nonempty title must enable submission')
+        submit.click()
+        await waitFor(() => posts.length === 1 && submit.disabled, 'Submitting must disable the button')
+        check(JSON.stringify(JSON.parse(posts[0].options.body)) === JSON.stringify({ title }),
+          'Send only the entered title as JSON')
+        posts[0].resolve(Response.json({ detail: [{ msg: 'Server rejected the title' }] }, { status: 422 }))
+        await waitFor(() => form.querySelector('[role="alert"]')?.textContent.includes('Server rejected the title'),
+          'The server error did not render')
+        check(input.value === title && !submit.disabled, 'A failed attempt must keep the title and allow retry')
+
+        submit.click()
+        await waitFor(() => posts.length === 2, 'Retry did not send a request')
+        posts[1].reject(new Error('Network unavailable'))
+        await waitFor(() => form.querySelector('[role="alert"]')?.textContent.includes('Network unavailable'),
+          'The network error did not render')
+
+        const readsBefore = filters.length
+        const summariesBefore = summaryRequests
+        submit.click()
+        await waitFor(() => posts.length === 3, 'The next retry did not send a request')
+        const created = { id: 37, title: 'Prepare invoice', status: 'pending' }
+        tasks.push(created)
+        posts[2].resolve(Response.json(created, { status: 201 }))
+        await waitFor(() => filters.length > readsBefore && summaryRequests > summariesBefore,
+          'Success must refresh tasks and summary')
+        check(input.value === '', 'Success must clear the title')
+        check(filters.at(-1) === 'done' && document.querySelector('.task-filters button:last-child')
+          .getAttribute('aria-pressed') === 'true', 'The Done filter must remain selected')
+        await waitFor(() => document.querySelector('.summary-card dd')?.textContent === '2',
+          'The refreshed summary did not render')
+        document.querySelector('.task-filters button:nth-child(2)').click()
+        await waitFor(() => document.querySelector('tbody tr td')?.textContent === '37',
+          'The created task must render with its server-assigned ID')
+        result.dataset.result = 'pass'
+        result.textContent = 'PASS: Task creation handles errors, retries, and filtered refreshes.'
+      } catch (error) {
+        result.dataset.result = 'fail'
+        result.textContent = 'FAIL: ' + error.message
+      }
+    </script>
+  </body>
+</html>

@@ -2,10 +2,10 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: display tasks and their summary in a read-only dashboard.
+Current lesson: create tasks and update their status through the API.
 
 Product requirements: docs/product.md
-Current issue: issues/005-react-dashboard.md
+Current issue: issues/006-task-write-api.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
 
@@ -35,9 +35,26 @@ Open [the dashboard](http://localhost:5173). The API allows requests from
 `http://localhost:8001` by default. To set a different API URL, copy
 `frontend/.env.example` to `frontend/.env`, update `VITE_API_URL`, and restart Vite.
 
-Open [the interactive API docs](http://127.0.0.1:8001/docs) to try `GET /health`,
-`GET /tasks`, and `GET /summary`. Use `/tasks?status=pending` to filter by status.
-The supported statuses are `pending`, `in_progress`, and `done`.
+Open [the interactive API docs](http://127.0.0.1:8001/docs) to try these routes:
+
+| Route | Request and response |
+| --- | --- |
+| `GET /health` | Returns the API health status. |
+| `GET /tasks` | Lists tasks in order. Optionally filter with `?status=pending`. |
+| `GET /tasks/{task_id}` | Returns one task, or HTTP 404 if it does not exist. |
+| `GET /summary` | Returns task counts for the current store. |
+| `POST /tasks` | Takes `{"title":"Prepare invoice"}`. Returns the new pending task with HTTP 201. |
+| `PATCH /tasks/{task_id}/status` | Takes `{"status":"done"}`. Returns the updated task with HTTP 200, or HTTP 404 if it does not exist. |
+
+The supported statuses are `pending`, `in_progress`, and `done`. Creation
+trims surrounding whitespace from the title, which must contain 1–120
+characters after trimming. Invalid input and unexpected body fields return
+HTTP 422. New IDs start one above the highest existing ID, or at 1 for an
+empty store.
+
+The API loads `data/tasks.json` into memory at startup. API reads reflect
+successful writes immediately, and restarting the API resets the data to
+the JSON seed. The dashboard displays tasks and counts from the API.
 
 ## Run the task summary
 

@@ -42,6 +42,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.task-form label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.task-form-controls,
 .task-filters {
   display: flex;
   flex-wrap: wrap;
@@ -49,6 +56,8 @@
   margin-bottom: 1rem;
 }
 
+.task-form input,
+.task-form button,
 .task-filters button {
   min-height: 2.5rem;
   padding: 0.35rem 0.85rem;
@@ -56,8 +65,21 @@
   border-radius: 0.5rem;
   background: #fff;
   color: inherit;
-  cursor: pointer;
   font: inherit;
+}
+
+.task-form input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.task-form button:enabled,
+.task-filters button {
+  cursor: pointer;
+}
+
+.task-form button:disabled {
+  opacity: 0.65;
 }
 
 .task-filters button[aria-pressed='true'] {
@@ -67,6 +89,8 @@
   font-weight: 600;
 }
 
+.task-form input:focus-visible,
+.task-form button:focus-visible,
 .task-filters button:focus-visible {
   outline: 2px solid #245845;
   outline-offset: 2px;

@@ -1,15 +1,19 @@
 import unittest
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.app import app
+from backend.app import create_app
+from backend.tasks import load_tasks
 
 
 class ReadApiTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
-        self.addCleanup(self.client.close)
+        self.client = self.make_client(load_tasks())
+
+    def make_client(self, tasks):
+        client = TestClient(create_app(initial_tasks=tasks))
+        self.addCleanup(client.close)
+        return client
 
     def test_health(self):
         response = self.client.get("/health")
@@ -32,13 +36,36 @@ class ReadApiTests(unittest.TestCase):
                         allowed_origin,
                     )
 
+    def test_cors_preflight_permits_only_get_post_and_patch(self):
+        for origin in ("http://localhost:5173", "http://127.0.0.1:5173", "https://example.com"):
+            for method in ("GET", "POST", "PATCH", "DELETE"):
+                with self.subTest(origin=origin, method=method):
+                    response = self.client.options(
+                        "/tasks/2/status" if method == "PATCH" else "/tasks",
+                        headers={
+                            "Origin": origin,
+                            "Access-Control-Request-Method": method,
+                            "Access-Control-Request-Headers": "Content-Type",
+                        },
+                    )
+                    allowed_origin = origin != "https://example.com"
+                    self.assertEqual(
+                        response.status_code, 200 if allowed_origin and method != "DELETE" else 400
+                    )
+                    self.assertEqual(
+                        response.headers.get("access-control-allow-origin"),
+                        origin if allowed_origin else None,
+                    )
+                    self.assertEqual(
+                        response.headers["access-control-allow-methods"], "GET, POST, PATCH"
+                    )
+
     def test_tasks_preserve_source_order(self):
         expected = [
             {"id": 9, "title": "First entered", "status": "pending"},
             {"id": 2, "title": "Second entered", "status": "done"},
         ]
-        with patch("backend.app.load_tasks", return_value=list(expected)):
-            response = self.client.get("/tasks")
+        response = self.make_client(expected).get("/tasks")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), expected)
 
