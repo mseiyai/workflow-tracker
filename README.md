@@ -2,22 +2,26 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: create tasks and update their status through the API.
+Current lesson: persist API tasks in PostgreSQL.
 
 Product requirements: docs/product.md
-Current issue: issues/006-task-write-api.md
+Current issue: issues/008-api-postgresql.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
 
 ## Run the dashboard and API locally
 
-From the project root, create and activate a virtual environment, install the
-dependencies, and start the FastAPI development server.
+From the project root, create and activate a virtual environment and install the
+dependencies. Make sure PostgreSQL is running and the intended database exists.
+Set `DATABASE_URL` for your instance, apply the migrations, and start FastAPI.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+export DATABASE_URL=postgresql+psycopg:///workflow_tracker
+python -m alembic upgrade head
+python -m backend.seed  # Optional sample tasks for an empty database
 fastapi dev backend/app.py --port 8001
 ```
 
@@ -49,12 +53,11 @@ Open [the interactive API docs](http://127.0.0.1:8001/docs) to try these routes:
 The supported statuses are `pending`, `in_progress`, and `done`. Creation
 trims surrounding whitespace from the title, which must contain 1–120
 characters after trimming. Invalid input and unexpected body fields return
-HTTP 422. New IDs start one above the highest existing ID, or at 1 for an
-empty store.
+HTTP 422. PostgreSQL generates unique integer task IDs.
 
-The API loads `data/tasks.json` into memory at startup. API reads reflect
-successful writes immediately, and restarting the API resets the data to
-the JSON seed. The dashboard displays tasks and counts from the API.
+The API reads from PostgreSQL. Successful writes are visible to subsequent
+requests and survive API restarts. The dashboard displays tasks and counts from
+the API.
 
 ## Run the task summary
 
@@ -78,7 +81,20 @@ Run `python3 -m backend.tasks --status pending` to list only pending tasks.
 
 ## Run the tests
 
-From the project root, run `python3 -m unittest discover -s tests -v`.
+Create a dedicated PostgreSQL database named `workflow_tracker_test` before
+running integration tests. The suite applies existing Alembic migrations and
+deletes all task rows before each integration case. Use this database only for
+tests.
+
+```bash
+createdb workflow_tracker_test  # Once, if the database does not already exist
+export TEST_DATABASE_URL=postgresql+psycopg:///workflow_tracker_test
+python -m unittest discover -s tests -p 'test_api*.py' -v
+python -m unittest discover -s tests -v
+```
+
+Without `TEST_DATABASE_URL`, the API integration tests are skipped and the pure
+unit tests still run.
 
 ## PostgreSQL schema and seed
 
@@ -91,5 +107,5 @@ python -m alembic upgrade head
 python -m backend.seed
 ```
 
-The seed command imports the JSON fixture into an empty `tasks` table.
-FastAPI still uses the in-memory store.
+The optional seed command imports the JSON fixture into an empty `tasks` table.
+`data/tasks.json` also supplies the standalone CLI examples.

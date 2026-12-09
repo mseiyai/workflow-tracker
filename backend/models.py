@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 
 TaskStatus = Literal["pending", "in_progress", "done"]
@@ -13,6 +13,13 @@ class CreateTaskRequest(BaseModel):
         str,
         StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=120),
     ]
+
+    @field_validator("title")
+    @classmethod
+    def reject_nul(cls, title: str) -> str:
+        if "\x00" in title:
+            raise ValueError("Title must not contain a NUL character")
+        return title
 
 
 class UpdateTaskStatusRequest(BaseModel):

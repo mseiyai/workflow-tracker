@@ -8,9 +8,22 @@ from sqlalchemy.schema import CreateTable
 from backend.database import Base, database_url
 from backend.db_models import Task
 from backend.seed import seed_tasks
+from postgres_fixture import parse_test_database_url
 
 
 class DatabaseTests(unittest.TestCase):
+    def test_integration_url_accepts_only_the_dedicated_postgresql_database(self):
+        valid = "postgresql+psycopg:///workflow_tracker_test"
+        self.assertEqual(parse_test_database_url(valid).database, "workflow_tracker_test")
+        for url in (
+            "postgresql+psycopg:///workflow_tracker",
+            "postgresql+psycopg:///other_test",
+            "postgresql+psycopg:///",
+            "sqlite:///workflow_tracker_test",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                parse_test_database_url(url)
+
     def test_url_is_required_from_environment(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):

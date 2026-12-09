@@ -1,19 +1,19 @@
-import unittest
+from unittest.mock import ANY, patch
 
-from fastapi.testclient import TestClient
-
-from backend.app import create_app
-from backend.tasks import load_tasks
+from backend.repository import TaskRepository
+from postgres_fixture import PostgresApiTests, setUpModule
 
 
-class ReadApiTests(unittest.TestCase):
+class ReadApiTests(PostgresApiTests):
     def setUp(self):
-        self.client = self.make_client(load_tasks())
-
-    def make_client(self, tasks):
-        client = TestClient(create_app(initial_tasks=tasks))
-        self.addCleanup(client.close)
-        return client
+        super().setUp()
+        self.tasks = self.insert_tasks(
+            ("Confirm paper order", "pending"),
+            ("Prepare school quotation", "in_progress"),
+            ("Deliver printer cartridges", "done"),
+            ("Call exercise-book supplier", "pending"),
+        )
+        self.client = self.make_client()
 
     def test_health(self):
         response = self.client.get("/health")
@@ -61,25 +61,21 @@ class ReadApiTests(unittest.TestCase):
                     )
 
     def test_tasks_preserve_source_order(self):
-        expected = [
-            {"id": 9, "title": "First entered", "status": "pending"},
-            {"id": 2, "title": "Second entered", "status": "done"},
-        ]
-        response = self.make_client(expected).get("/tasks")
+        response = self.client.get("/tasks")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), expected)
+        self.assertEqual(response.json(), self.tasks)
 
     def test_tasks_accept_each_supported_status(self):
-        for status, expected_ids in (
-            ("pending", [1, 4]),
-            ("in_progress", [2]),
-            ("done", [3]),
+        for status, expected_indexes in (
+            ("pending", [0, 3]),
+            ("in_progress", [1]),
+            ("done", [2]),
         ):
             with self.subTest(status=status):
                 response = self.client.get("/tasks", params={"status": status})
                 self.assertEqual(response.status_code, 200)
                 tasks = response.json()
-                self.assertEqual([task["id"] for task in tasks], expected_ids)
+                self.assertEqual(tasks, [self.tasks[index] for index in expected_indexes])
                 self.assertTrue(all(task["status"] == status for task in tasks))
 
     def test_tasks_reject_unsupported_statuses(self):
@@ -89,17 +85,44 @@ class ReadApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
 
     def test_task_by_id_returns_matching_task(self):
-        response = self.client.get("/tasks/2")
+        expected = self.tasks[1]
+        task_id = expected["id"]
+        with patch.object(
+            TaskRepository, "get", autospec=True, side_effect=TaskRepository.get
+        ) as lookup:
+            response = self.client.get(f"/tasks/{task_id}")
+        lookup.assert_called_once_with(ANY, task_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), expected)
+
+    def test_task_by_id_returns_not_found_for_missing_task(self):
+        missing_id = max(task["id"] for task in self.tasks) + 1
+        response = self.client.get(f"/tasks/{missing_id}")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"detail": "Task not found"})
+
+    def test_task_by_id_returns_not_found_for_out_of_range_id(self):
+        for task_id in (-2147483649, 2147483648):
+            with self.subTest(task_id=task_id):
+                response = self.client.get(f"/tasks/{task_id}")
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json(), {"detail": "Task not found"})
+
+    def test_task_by_id_reads_task_created_by_separate_app(self):
+        created = self.client.post("/tasks", json={"title": "Persistent detail"})
+        self.assertEqual(created.status_code, 201)
+        task_id = created.json()["id"]
+        self.assertIs(type(task_id), int)
+
+        response = self.make_client().get(f"/tasks/{task_id}")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
-            {"id": 2, "title": "Prepare school quotation", "status": "in_progress"},
+            {"id": task_id, "title": "Persistent detail", "status": "pending"},
         )
 
-    def test_task_by_id_returns_not_found_for_missing_task(self):
-        response = self.client.get("/tasks/999")
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json(), {"detail": "Task not found"})
+    def test_task_by_id_rejects_noninteger_path(self):
+        self.assertEqual(self.client.get("/tasks/invalid").status_code, 422)
 
     def test_summary(self):
         response = self.client.get("/summary")
