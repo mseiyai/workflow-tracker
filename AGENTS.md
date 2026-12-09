@@ -14,10 +14,15 @@
 - Do not commit, push, or deploy unless explicitly requested.
 
 ## Python
-- Use the standard library for the current milestone.
 - Keep counting logic separate from file reading and printing.
 - Resolve project data paths from the script location.
 - Do not modify data/tasks.json merely to make checks pass.
+
+## API verification
+
+- Run focused API tests before the complete test suite.
+- API endpoints must reuse business logic from existing modules.
+- Read-only API work must not modify `data/tasks.json`.
 
 ## Verification
 Run from the repository root:

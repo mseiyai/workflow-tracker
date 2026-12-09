@@ -2,12 +2,28 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: build a Python command that summarizes example tasks.
+Current lesson: expose tasks and their summary through a read-only FastAPI backend.
 
 Product requirements: docs/product.md
-Current issue: issues/001-task-summary.md
+Current issue: issues/004-fastapi-read-api.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
+
+## Run the API locally
+
+From the project root, create and activate a virtual environment, install the
+dependencies, and start the development server.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+fastapi dev backend/app.py
+```
+
+Open [the interactive API docs](http://127.0.0.1:8000/docs) to try `GET /health`,
+`GET /tasks`, and `GET /summary`. Use `/tasks?status=pending` to filter by status.
+The supported statuses are `pending`, `in_progress`, and `done`.
 
 ## Run the task summary
 

@@ -1,6 +1,9 @@
-import json
 from collections import Counter
-from pathlib import Path
+
+if __package__:
+    from .tasks import load_tasks
+else:
+    from tasks import load_tasks
 
 
 def summarize_tasks(tasks):
@@ -15,11 +18,7 @@ def summarize_tasks(tasks):
 
 
 def main():
-    tasks_path = Path(__file__).resolve().parents[1] / "data" / "tasks.json"
-    with tasks_path.open(encoding="utf-8") as tasks_file:
-        tasks = json.load(tasks_file)
-
-    counts = summarize_tasks(tasks)
+    counts = summarize_tasks(load_tasks())
     print(f"Total: {counts['total']}")
     print(f"Pending: {counts['pending']}")
     print(f"In progress: {counts['in_progress']}")
