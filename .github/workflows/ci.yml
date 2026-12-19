@@ -108,7 +108,7 @@ jobs:
         run: docker compose build api
 
   container:
-    name: Container build
+    name: Container build and smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -124,3 +124,6 @@ jobs:
 
       - name: Build API image
         run: docker build --tag workflow-tracker-api:ci .
+
+      - name: Smoke-test the built image
+        run: bash tests/smoke_image.sh workflow-tracker-api:ci

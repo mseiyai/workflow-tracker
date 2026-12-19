@@ -2,10 +2,10 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: run the API and PostgreSQL with Docker Compose.
+Current lesson: deploy the full-stack application on Render.
 
 Product requirements: docs/product.md
-Current issue: issues/009-docker-compose.md
+Current issue: issues/011-render-deployment.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
 
@@ -42,8 +42,9 @@ docker compose exec api alembic current
 ```
 
 Compose waits for PostgreSQL before starting the API container. Its entrypoint
-applies Alembic migrations before launching FastAPI. The API docs are at
-<http://127.0.0.1:8001/docs>, and the local dashboard uses this port by default.
+applies Alembic migrations before launching FastAPI. The combined container
+serves the dashboard at <http://127.0.0.1:8001> and the API docs at
+<http://127.0.0.1:8001/docs>.
 
 ```bash
 docker compose logs -f api db
@@ -108,15 +109,18 @@ npm run dev -- --port 5173 --strictPort
 ```
 
 Open [the dashboard](http://localhost:5173). The API allows requests from
-`http://localhost:5173` and `http://127.0.0.1:5173`. The dashboard uses
-`http://localhost:8001` by default. To set a different API URL, copy
-`frontend/.env.example` to `frontend/.env`, update `VITE_API_URL`, and restart Vite.
+`http://localhost:5173` and `http://127.0.0.1:5173`. During development, Vite
+proxies the dashboard's relative API requests to `http://127.0.0.1:8001`. To
+use a different API origin, copy `frontend/.env.example` to `frontend/.env`,
+set `VITE_API_URL`, and restart Vite. Production builds use same-origin API
+requests by default.
 
 Open [the interactive API docs](http://127.0.0.1:8001/docs) to try these routes:
 
 | Route | Request and response |
 | --- | --- |
 | `GET /health` | Returns the API health status. |
+| `GET /version` | Returns the first 12 characters of the deployed commit, or `local`. |
 | `GET /tasks` | Lists tasks in order. Optionally filter with `?status=pending`. |
 | `GET /tasks/{task_id}` | Returns one task, or HTTP 404 if it does not exist. |
 | `GET /summary` | Returns task counts for the current store. |
@@ -182,3 +186,83 @@ python -m backend.seed
 
 The optional seed command imports the JSON fixture into an empty `tasks` table.
 `data/tasks.json` also supplies the standalone CLI examples.
+
+## Deploy on Render
+
+The root `render.yaml` Blueprint defines a free Docker web service and a free
+PostgreSQL 17 database in Frankfurt. The database permits private-network
+connections only. Render injects its private connection string as
+`DATABASE_URL`; the application normalizes that URL for Psycopg 3. Do not add a
+public database IP allow rule or commit database credentials.
+
+Before creating or updating a Blueprint, verify the branch locally and wait for
+all GitHub Actions checks to pass:
+
+```bash
+render blueprints validate render.yaml
+docker build --tag workflow-tracker:render .
+git status --short
+```
+
+After merging to `main`, create the Blueprint from that branch in an authorized
+Render workspace. The web service tracks `main`, where GitHub Actions runs on
+every push. The checks include starting the built image with a temporary
+PostgreSQL database and fetching the dashboard, a compiled asset, and an API
+response. To run the same check locally, build the image with the command above
+and run `bash tests/smoke_image.sh workflow-tracker:render`.
+
+Render automatically deploys commits after their CI checks pass. The service
+applies Alembic migrations under the existing PostgreSQL advisory lock, binds to
+Render's `PORT`, and uses `/health` as its health check. No manual seed is
+required.
+
+After deployment, replace the example URL and verify HTTPS, the dashboard, the
+API, and the deployed commit:
+
+```bash
+export APP_URL=https://workflow-tracker-example.onrender.com
+curl --fail --show-error "$APP_URL/"
+curl --fail --show-error "$APP_URL/health"
+curl --fail --show-error "$APP_URL/version"
+curl --fail --show-error "$APP_URL/tasks"
+curl --fail --show-error "$APP_URL/summary"
+git rev-parse --short=12 HEAD
+```
+
+Create a non-sensitive test task, record its returned ID, restart the web
+service without replacing the database, and fetch that task again to verify
+persistence. Confirm that `/version` matches the intended commit before using
+the deployment.
+
+### Deployment limitations
+
+- The application has no authentication and must not contain real customer data.
+- [Render Free Postgres](https://render.com/docs/free#free-postgres) becomes
+  inaccessible 30 days after creation. Render deletes the database and its
+  data 14 days later unless the database is upgraded to a paid plan. The free
+  plan has no managed backups. Export any test data you want to keep before
+  the database expires.
+- `/health` reports process health; task reads are the database connectivity check.
+- Migrations run during container startup, so a migration failure prevents the
+  new web instance from becoming healthy.
+- The Blueprint intentionally provides no custom domain or public database access.
+
+### Rollback
+
+In the Render Dashboard, open the service's **Deploys** page and select
+**Rollback** on a known-good deploy. The [free web service plan](https://render.com/docs/free#free-web-services)
+supports rollback to the two most recent previous deploys. If the known-good
+deploy is older, revert the offending change on the linked branch and deploy
+the revert after its CI checks pass.
+
+Do not delete or recreate the PostgreSQL resource, and do not run an Alembic
+downgrade unless a separately reviewed migration rollback requires it. After
+the prior commit becomes healthy, check `/version`, read an existing task, and
+exercise task creation and filtering. If the previous image cannot start with
+the current schema, stop and prepare a forward-compatible fix instead of
+performing a destructive database change.
+
+A [Dashboard rollback](https://render.com/docs/rollbacks#reenabling-automatic-deploys)
+disables automatic deploys. Once the underlying issue is resolved, open the
+service's **Settings** page and set **Auto-Deploy** back to
+**After CI Checks Pass**.

@@ -34,6 +34,42 @@ class DatabaseTests(unittest.TestCase):
         with patch.dict("os.environ", {"DATABASE_URL": url}, clear=True):
             self.assertEqual(database_url(), url)
 
+    def test_managed_postgresql_urls_use_psycopg_driver(self):
+        for scheme in ("postgresql", "postgres"):
+            with self.subTest(scheme=scheme), patch.dict(
+                "os.environ",
+                {
+                    "DATABASE_URL": (
+                        f"{scheme}://workflow:secret@private-db:5432/workflow_tracker"
+                        "?sslmode=require"
+                    )
+                },
+                clear=True,
+            ):
+                url = make_url(database_url())
+
+            self.assertEqual(url.drivername, "postgresql+psycopg")
+            self.assertEqual(url.username, "workflow")
+            self.assertEqual(url.password, "secret")
+            self.assertEqual(url.host, "private-db")
+            self.assertEqual(url.port, 5432)
+            self.assertEqual(url.database, "workflow_tracker")
+            self.assertEqual(url.query, {"sslmode": "require"})
+
+    def test_database_name_override_is_applied_after_url_normalization(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "DATABASE_URL": "postgresql://workflow@private-db:5432/original",
+                "DATABASE_NAME": "orders?archive",
+            },
+            clear=True,
+        ):
+            url = make_url(database_url())
+
+        self.assertEqual(url.drivername, "postgresql+psycopg")
+        self.assertEqual(url.database, "orders?archive")
+
     def test_test_migrations_ignore_inherited_database_name(self):
         test_name = "workflow_tracker_test"
         env = {

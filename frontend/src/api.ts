@@ -4,7 +4,7 @@ type ApiPath = '/tasks' | `/tasks?status=${TaskStatus}` | '/summary'
 type CreateTaskRequest = { title: string }
 
 const configuredUrl: string | undefined = import.meta.env.VITE_API_URL
-const apiUrl = (configuredUrl?.trim() || 'http://localhost:8001').replace(/\/+$/, '')
+const apiUrl = (configuredUrl?.trim() || '').replace(/\/+$/, '')
 
 async function getJson<T>(path: ApiPath, signal: AbortSignal): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, { signal })

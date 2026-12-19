@@ -10,7 +10,7 @@
 **/.mypy_cache
 **/.ruff_cache
 **/node_modules
-frontend
+frontend/dist
 tests
 docs
 issues
