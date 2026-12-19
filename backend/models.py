@@ -40,3 +40,7 @@ class SummaryResponse(BaseModel):
     in_progress: int
     done: int
     open: int
+
+
+class VersionResponse(BaseModel):
+    version: str

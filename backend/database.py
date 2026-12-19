@@ -13,10 +13,16 @@ def database_url() -> str | URL:
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError("Set DATABASE_URL to a PostgreSQL connection URL.")
+    parsed_url = make_url(url)
+    changed = False
+    if parsed_url.drivername in {"postgres", "postgresql"}:
+        parsed_url = parsed_url.set(drivername="postgresql+psycopg")
+        changed = True
     name = os.environ.get("DATABASE_NAME")
     if name:
-        return make_url(url).set(database=name)
-    return url
+        parsed_url = parsed_url.set(database=name)
+        changed = True
+    return parsed_url if changed else url
 
 
 def database_engine() -> Engine:
