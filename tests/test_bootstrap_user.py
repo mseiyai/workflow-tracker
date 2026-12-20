@@ -18,9 +18,32 @@ from postgres_fixture import PostgresApiTests, TEST_PASSWORD, setUpModule
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRYPOINT = ["sh", "docker/api-entrypoint.sh", sys.executable, "-c",
-              "import os; assert not any(key.startswith('BOOTSTRAP_') for key in os.environ); "
-              "print('service started')"]
+SERVICE_PROBE = [
+    sys.executable, "-O", "-c",
+    """
+import os
+
+if "BOOTSTRAP_USERNAME" in os.environ or "BOOTSTRAP_PASSWORD_HASH" in os.environ:
+    raise SystemExit("Provisioning credentials reached the launched service")
+print("service started")
+""",
+]
+ENTRYPOINT = ["sh", "docker/api-entrypoint.sh", *SERVICE_PROBE]
+
+
+class ServiceProbeTests(unittest.TestCase):
+    def test_checks_each_provisioning_credential_with_assertions_disabled(self):
+        for name in ("BOOTSTRAP_USERNAME", "BOOTSTRAP_PASSWORD_HASH"):
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    SERVICE_PROBE, env={name: ""}, capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(result.stdout == "", "Unexpected service probe output")
+                self.assertTrue(
+                    result.stderr.strip() == "Provisioning credentials reached the launched service",
+                    "Unexpected service probe diagnostic",
+                )
 
 
 class GeneratePasswordHashTests(unittest.TestCase):
@@ -81,8 +104,8 @@ class BootstrapStartupTests(PostgresApiTests):
         result = self.run_startup(
             BOOTSTRAP_USERNAME=username, BOOTSTRAP_PASSWORD_HASH=self.encoded
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "service started")
+        self.assertEqual(result.returncode, 0, "Provisioning startup failed")
+        self.assertTrue(result.stdout.strip() == "service started", "Unexpected startup output")
 
     def users(self):
         with self.session_factory() as session:
@@ -94,15 +117,21 @@ class BootstrapStartupTests(PostgresApiTests):
     def assert_safe_failure(self, result, message):
         output = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(message, result.stderr)
+        self.assertTrue(message in result.stderr, f"Expected diagnostic: {message}")
         for secret in (self.encoded, TEST_PASSWORD, self.env["DATABASE_URL"]):
             self.assertFalse(secret in output, "Startup output contains a secret")
-        self.assertNotIn("Traceback", output)
-        self.assertNotIn("service started", output)
+        self.assertFalse("Traceback" in output, "Startup exposed a traceback")
+        self.assertFalse("service started" in output, "Service started after a bootstrap error")
         self.assertEqual(len(self.users()), 0)
 
     def test_unset_config_continues(self):
         self.assertEqual(self.run_startup().returncode, 0)
+        self.assertEqual(len(self.users()), 0)
+
+    def test_unrelated_bootstrap_variable_does_not_block_startup(self):
+        result = self.run_startup(BOOTSTRAP_UNRELATED_TEST="disposable")
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(result.stdout.strip() == "service started", "Unexpected startup output")
         self.assertEqual(len(self.users()), 0)
 
     def test_incomplete_config_stops_without_echoing_values(self):
@@ -210,8 +239,8 @@ class BootstrapStartupTests(PostgresApiTests):
                     sleep(0.05)
                 self.assertEqual(len(self.users()), 0)
             for process in startups:
-                _, stderr = process.communicate(timeout=15)
-                self.assertEqual(process.returncode, 0, stderr)
+                process.communicate(timeout=15)
+                self.assertEqual(process.returncode, 0, "Concurrent provisioning startup failed")
         users = self.users()
         self.assertEqual(len(users), 1)
         self.assertIn(users[0][1], ("first", "second"))
