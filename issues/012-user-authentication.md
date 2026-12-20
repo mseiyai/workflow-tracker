@@ -30,6 +30,10 @@ sign-in so that anonymous internet users cannot read or change tasks.
 - Update Compose, CI, Render, .env.example, and README.
 - Add a React login screen.
 - Keep browser tokens in memory only.
+- Support optional Render Free first-user provisioning with a locally generated
+  Argon2id hash, after migrations and under the startup lock.
+- Provision only when the entire users table is empty. Preserve active and
+  inactive accounts and fail with redacted errors for invalid configuration.
 
 ## Out of scope
 
@@ -58,10 +62,36 @@ sign-in so that anonymous internet users cannot read or change tasks.
 - Build the Docker image.
 - Validate Docker Compose.
 - Verify the login screen.
+- Verify no-op, invalid and partial settings, initial login, idempotence,
+  concurrent startup under the migration lock, and preservation of existing data.
 - Run git diff --check.
+
+## Render Free first-user provisioning
+
+Run `python -m backend.generate_password_hash` locally in the project virtual
+environment. Enter the password twice at the hidden prompts. In the Render web
+service's **Environment** settings, set `BOOTSTRAP_USERNAME` and paste the
+generated hash into `BOOTSTRAP_PASSWORD_HASH`. Save both settings and deploy a
+build containing provisioning. Sign in over HTTPS, remove both variables, save
+and deploy again, and verify login still works. The [README](../README.md#provision-the-first-render-user)
+has the full procedure.
 
 ## Evidence
 
-Not yet verified.
+Local first-user provisioning verification on the authentication feature branch:
+
+- Before implementation, the focused suite showed that configured startups
+  ignored provisioning and forwarded the variables to the launch command. The
+  hash-generation command was absent. Startup with both variables unset passed.
+- After implementation, 11 provisioning tests, 16 authentication tests, 26
+  focused API and entrypoint tests, and all 81 backend tests passed against
+  disposable PostgreSQL. Coverage includes initial login, concurrent startup,
+  retained task data, unchanged active and inactive accounts, and login after
+  removing both variables. `alembic check` found no schema drift.
+- Frontend production build and all three headless browser tests passed.
+  Compose validation and the Docker image build passed. The existing CLI-based
+  smoke test and the `--bootstrap` smoke test both passed. A local terminal
+  check verified hidden input and confirmation in the hash-generation command.
+- Render deployment and account creation were outside local verification.
 
 Do not commit.

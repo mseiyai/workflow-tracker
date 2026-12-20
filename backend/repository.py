@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from backend.auth import normalize_username
@@ -23,6 +23,12 @@ class UserRepository:
         return self.session.scalar(
             select(UserRecord).where(UserRecord.username == normalize_username(username))
         )
+
+    def create_first_user(self, username: str, password_hash: str) -> None:
+        # Also serialize against writes from the independent create_user CLI.
+        self.session.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
+        if self.session.scalar(select(UserRecord.id).limit(1)) is None:
+            self.create_user(username, password_hash)
 
     def create_user(
         self, username: str, password_hash: str, *, is_active: bool = True

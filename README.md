@@ -189,7 +189,7 @@ Run `python3 -m backend.tasks --status pending` to list only pending tasks.
 
 Create a dedicated PostgreSQL database named `workflow_tracker_test` before
 running integration tests. The suite applies existing Alembic migrations and
-deletes all task rows before each integration case. Use this database only for
+deletes all task and user rows before each integration case. Use this database only for
 tests.
 
 ```bash
@@ -197,6 +197,7 @@ createdb workflow_tracker_test  # Once, if the database does not already exist
 export TEST_DATABASE_URL=postgresql+psycopg:///workflow_tracker_test
 export AUTH_SECRET_KEY=test-only-auth-secret-key-with-at-least-32-characters
 python -m unittest discover -s tests -p 'test_auth*.py' -v
+python -m unittest discover -s tests -p 'test_bootstrap_user.py' -v
 python -m unittest discover -s tests -p 'test_api*.py' -v
 python -m unittest discover -s tests -v
 (cd frontend && npm run build)
@@ -245,6 +246,8 @@ every push. The checks include starting the built image with a temporary
 PostgreSQL database and fetching the dashboard, a compiled asset, and an API
 response. To run the same check locally, build the image with the command above
 and run `bash tests/smoke_image.sh workflow-tracker:render`.
+Run it again with `--bootstrap` to verify first-user provisioning on a fresh,
+disposable database.
 
 Render automatically deploys commits after their CI checks pass. The service
 applies Alembic migrations under the existing PostgreSQL advisory lock, binds to
@@ -272,12 +275,46 @@ the deployment.
 
 ### Provision the first Render user
 
-The free web-service plan does not provide shell access. Temporarily use a paid
-service instance, open its Render shell, and run `python -m backend.create_user
-owner`. Enter the password only at the hidden prompts, verify login, then return
-to the intended plan. Do not put a user password in `render.yaml`, an environment
-variable, a command argument, or deployment logs, and do not open public database
-access merely to create a user.
+Render's free web service has no interactive shell. Provision the initial user
+from the service's environment after a build containing this feature is ready.
+Generate the hash in a private local terminal from the repository root with the
+project virtual environment active and its requirements installed:
+
+```bash
+python -m backend.generate_password_hash
+```
+
+Enter and confirm a strong, unique password at the hidden prompts. Copy the
+complete Argon2id hash that the command prints and treat it as a secret. Keep
+the hash and password out of Git, `render.yaml`, shared terminal output, and
+deployment logs.
+
+1. In the Render Dashboard, select the `workflow-tracker` **web service**, open
+   **Environment**, and edit **Environment Variables**.
+2. Add `BOOTSTRAP_USERNAME` with the desired username. Add
+   `BOOTSTRAP_PASSWORD_HASH` with the complete hash as the literal value,
+   including every dollar sign. Leave it unquoted and keep the plaintext
+   password on your local side.
+3. Save both changes together with **Save and deploy** to use the existing build
+   containing this feature. Startup applies migrations, then creates the account
+   if the entire users table is empty. A populated table, including one with
+   only inactive users, is left untouched. Invalid or incomplete settings stop
+   startup with a redacted error.
+4. Once healthy, open the dashboard over HTTPS and sign in with the username
+   and original password. Remove **both** bootstrap variables, save with
+   **Save and deploy**, and verify that the same account still signs in.
+   Delete the variables rather than leaving empty values. Leaving a valid pair
+   configured could provision that identity again if the users table is later
+   emptied or the database is replaced.
+
+Keep both services on their Free plans and use the existing private database
+connection. See [Render's environment settings](https://render.com/docs/configure-environment-variables)
+and [Free service limitations](https://render.com/docs/free).
+
+Local verification used disposable PostgreSQL databases. The provisioning tests
+covered concurrent startup, account and task preservation, and redacted
+configuration and database errors. Both container smoke modes passed, including
+first login on a freshly migrated database with `--bootstrap`.
 
 ### Deployment limitations
 

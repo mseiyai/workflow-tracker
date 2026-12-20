@@ -133,3 +133,6 @@ jobs:
 
       - name: Smoke-test the built image
         run: bash tests/smoke_image.sh workflow-tracker-api:ci
+
+      - name: Smoke-test first-user provisioning
+        run: bash tests/smoke_image.sh workflow-tracker-api:ci --bootstrap
