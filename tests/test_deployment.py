@@ -10,6 +10,9 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 
 
+TEST_SECRET = "test-only-auth-secret-key-with-32-characters"
+
+
 class DeploymentApiTests(unittest.TestCase):
     def test_version_uses_short_render_commit_and_local_fallback(self):
         for commit, expected in (
@@ -18,6 +21,7 @@ class DeploymentApiTests(unittest.TestCase):
         ):
             with self.subTest(commit=commit):
                 environment = {} if commit is None else {"RENDER_GIT_COMMIT": commit}
+                environment["AUTH_SECRET_KEY"] = TEST_SECRET
                 with patch.dict(os.environ, environment, clear=True):
                     with TestClient(create_app()) as client:
                         response = client.get("/version")
@@ -41,7 +45,9 @@ class DeploymentApiTests(unittest.TestCase):
                 def session_factory():
                     return nullcontext(MagicMock())
 
-                with TestClient(create_app(session_factory=session_factory)) as client:
+                with patch.dict(os.environ, {"AUTH_SECRET_KEY": TEST_SECRET}), TestClient(
+                    create_app(session_factory=session_factory)
+                ) as client:
                     index = client.get("/")
                     asset = client.get("/assets/app.js")
                     for filename in ("favicon.svg", "icons.svg"):
@@ -54,7 +60,8 @@ class DeploymentApiTests(unittest.TestCase):
         self.assertEqual(asset.status_code, 200)
         self.assertEqual(asset.text, "console.log('ready')")
         self.assertEqual(health.json(), {"status": "ok"})
-        self.assertEqual(invalid_task.status_code, 422)
+        self.assertEqual(invalid_task.status_code, 401)
+        self.assertEqual(invalid_task.headers["www-authenticate"], "Bearer")
         self.assertEqual(invalid_task.headers["content-type"], "application/json")
 
     def test_frontend_preserves_api_redirects_and_method_errors(self):
@@ -62,7 +69,9 @@ class DeploymentApiTests(unittest.TestCase):
             frontend_dist = Path(directory)
             (frontend_dist / "assets").mkdir()
             with patch("backend.app.FRONTEND_DIST", frontend_dist):
-                with TestClient(create_app(), follow_redirects=False) as client:
+                with patch.dict(os.environ, {"AUTH_SECRET_KEY": TEST_SECRET}), TestClient(
+                    create_app(), follow_redirects=False
+                ) as client:
                     for method, path in (("GET", "/health"), ("POST", "/tasks"), ("GET", "/docs")):
                         with self.subTest(method=method, path=path):
                             response = client.request(method, f"{path}/")

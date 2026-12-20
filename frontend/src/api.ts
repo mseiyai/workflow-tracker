@@ -1,4 +1,4 @@
-import type { Task, TaskStatus, TaskSummary } from './types'
+import type { Task, TaskStatus, TaskSummary, TokenResponse } from './types'
 
 type ApiPath = '/tasks' | `/tasks?status=${TaskStatus}` | '/summary'
 type CreateTaskRequest = { title: string }
@@ -6,20 +6,41 @@ type CreateTaskRequest = { title: string }
 const configuredUrl: string | undefined = import.meta.env.VITE_API_URL
 const apiUrl = (configuredUrl?.trim() || '').replace(/\/+$/, '')
 
-async function getJson<T>(path: ApiPath, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`${apiUrl}${path}`, { signal })
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+export function isUnauthorized(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 401
+}
+
+async function getJson<T>(path: ApiPath, token: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(`${apiUrl}${path}`, {
+    signal,
+    headers: { Authorization: `Bearer ${token}` },
+  })
   if (!response.ok) {
-    throw new Error(`${path} returned HTTP ${response.status}.`)
+    throw new ApiError(`${path} returned HTTP ${response.status}.`, response.status)
   }
   return (await response.json()) as T
 }
 
-export function getTasks(signal: AbortSignal, status?: TaskStatus): Promise<Task[]> {
-  return getJson(status ? `/tasks?status=${status}` : '/tasks', signal)
+export function getTasks(
+  token: string,
+  signal: AbortSignal,
+  status?: TaskStatus,
+): Promise<Task[]> {
+  return getJson(status ? `/tasks?status=${status}` : '/tasks', token, signal)
 }
 
-export function getSummary(signal: AbortSignal): Promise<TaskSummary> {
-  return getJson('/summary', signal)
+export function getSummary(token: string, signal: AbortSignal): Promise<TaskSummary> {
+  return getJson('/summary', token, signal)
 }
 
 function getErrorDetail(body: unknown): string | undefined {
@@ -36,16 +57,39 @@ function getErrorDetail(body: unknown): string | undefined {
     .join(' ')
 }
 
-export async function createTask(title: string): Promise<Task> {
+export async function login(username: string, password: string): Promise<TokenResponse> {
+  const body = new URLSearchParams({ username, password })
+  const response = await fetch(`${apiUrl}/auth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  })
+  if (!response.ok) {
+    const errorBody: unknown = await response.json().catch(() => null)
+    throw new ApiError(
+      getErrorDetail(errorBody) || `POST /auth/token returned HTTP ${response.status}.`,
+      response.status,
+    )
+  }
+  return (await response.json()) as TokenResponse
+}
+
+export async function createTask(token: string, title: string): Promise<Task> {
   const body: CreateTaskRequest = { title }
   const response = await fetch(`${apiUrl}/tasks`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify(body),
   })
   if (!response.ok) {
     const errorBody: unknown = await response.json().catch(() => null)
-    throw new Error(getErrorDetail(errorBody) || `POST /tasks returned HTTP ${response.status}.`)
+    throw new ApiError(
+      getErrorDetail(errorBody) || `POST /tasks returned HTTP ${response.status}.`,
+      response.status,
+    )
   }
   return (await response.json()) as Task
 }

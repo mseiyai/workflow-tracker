@@ -1,12 +1,51 @@
-from sqlalchemy import CheckConstraint, Identity, String
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Identity,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
 from backend.tasks import STATUSES
 
-from datetime import datetime
 
-from sqlalchemy import DateTime, func
+class UserRecord(Base):
+    __tablename__ = "users"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "username",
+            name="uq_users_username",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+
+    username: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+    )
+
+    password_hash: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+
 
 class Task(Base):
     __tablename__ = "tasks"

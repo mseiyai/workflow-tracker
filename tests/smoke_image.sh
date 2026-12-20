@@ -2,6 +2,7 @@
 set -euo pipefail
 
 image=${1:?Usage: bash tests/smoke_image.sh IMAGE}
+auth_secret=smoke-only-auth-secret-key-with-at-least-32-characters
 network=$(docker network create "workflow-tracker-smoke-$$")
 database=
 app=
@@ -36,16 +37,23 @@ done
 app=$(docker run --detach --network "$network" --publish 127.0.0.1::10000 \
   --env PORT=10000 \
   --env DATABASE_URL=postgresql://workflow:smoke-only-password@db:5432/workflow_tracker_smoke \
+  --env AUTH_SECRET_KEY="$auth_secret" \
   "$image")
 base_url="http://$(docker port "$app" 10000/tcp)"
 
 curl --fail --silent --show-error --retry 24 --retry-all-errors --retry-delay 1 \
   --max-time 2 "$base_url/health" >/dev/null
+printf '%s\n' 'smoke-only-user-password' | docker run --rm --interactive --network "$network" \
+  --env DATABASE_URL=postgresql://workflow:smoke-only-password@db:5432/workflow_tracker_smoke \
+  --env AUTH_SECRET_KEY="$auth_secret" \
+  "$image" python -m backend.create_user smoke-user --password-stdin >/dev/null
 python3 - "$base_url" <<'PY'
 import json
 import re
 import sys
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 base_url = sys.argv[1]
 with urlopen(f"{base_url}/", timeout=5) as response:
@@ -59,8 +67,30 @@ with urlopen(base_url + script[1], timeout=5) as response:
     assert response.headers.get_content_type() in {"text/javascript", "application/javascript"}
     assert response.read(), "Compiled script is empty"
 
-with urlopen(f"{base_url}/tasks?status=pending", timeout=5) as response:
+try:
+    urlopen(f"{base_url}/tasks?status=pending", timeout=5)
+except HTTPError as error:
+    assert error.code == 401
+    assert error.headers["WWW-Authenticate"] == "Bearer"
+else:
+    raise AssertionError("Anonymous task request should be rejected")
+
+login = Request(
+    f"{base_url}/auth/token",
+    data=urlencode({"username": "smoke-user", "password": "smoke-only-user-password"}).encode(),
+    headers={"Content-Type": "application/x-www-form-urlencoded"},
+)
+with urlopen(login, timeout=5) as response:
+    token = json.load(response)["access_token"]
+
+headers = {"Authorization": f"Bearer {token}"}
+with urlopen(Request(f"{base_url}/auth/me", headers=headers), timeout=5) as response:
+    user = json.load(response)
+    assert user["username"] == "smoke-user"
+    assert "password_hash" not in user
+
+with urlopen(Request(f"{base_url}/tasks?status=pending", headers=headers), timeout=5) as response:
     assert json.load(response) == [], "Expected an empty, migrated smoke-test database"
 
-print("Dashboard, compiled script, and task API passed on PORT=10000")
+print("Dashboard, login, and authenticated task API passed on PORT=10000")
 PY

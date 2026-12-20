@@ -45,7 +45,7 @@ class ReadApiTests(PostgresApiTests):
                         headers={
                             "Origin": origin,
                             "Access-Control-Request-Method": method,
-                            "Access-Control-Request-Headers": "Content-Type",
+                            "Access-Control-Request-Headers": "Authorization, Content-Type",
                         },
                     )
                     allowed_origin = origin != "https://example.com"

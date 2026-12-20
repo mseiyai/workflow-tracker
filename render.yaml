@@ -13,6 +13,8 @@ services:
         fromDatabase:
           name: workflow-tracker-db
           property: connectionString
+      - key: AUTH_SECRET_KEY
+        generateValue: true
 
 databases:
   - name: workflow-tracker-db

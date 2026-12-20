@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Authentication regression test</title>
+  </head>
+  <body>
+    <!-- With Vite running, open /tests/authentication.html to run this test. -->
+    <output id="test-result" data-result="pending">Running authentication test…</output>
+    <div id="root"></div>
+    <script type="module">
+      const logins = []
+      let rejectProtectedRequests = false
+
+      window.fetch = (url, options) => {
+        const { pathname } = new URL(url, location.href)
+        if (pathname === '/auth/token') {
+          return new Promise((resolve) => logins.push({ resolve }))
+        }
+        if (options?.headers?.Authorization !== 'Bearer test-token') {
+          throw new Error('Protected request lacks bearer token')
+        }
+        if (rejectProtectedRequests) {
+          return Promise.resolve(Response.json({ detail: 'Token internals' }, { status: 401 }))
+        }
+        if (pathname === '/summary') {
+          return Promise.resolve(Response.json({
+            total: 1, pending: 1, in_progress: 0, done: 0, open: 1,
+          }))
+        }
+        if (pathname === '/tasks') {
+          return Promise.resolve(Response.json([{ id: 1, title: 'Private task', status: 'pending' }]))
+        }
+        throw new Error('Unexpected request: ' + pathname)
+      }
+
+      function check(condition, message) {
+        if (!condition) throw new Error(message)
+      }
+
+      async function waitFor(condition, message) {
+        const deadline = performance.now() + 3000
+        while (!condition()) {
+          check(performance.now() < deadline, message)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      }
+
+      function setInput(input, value) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setter.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+
+      const result = document.querySelector('#test-result')
+      try {
+        await import('/src/main.tsx')
+        await waitFor(() => document.querySelector('.login-form'), 'Login form is missing')
+        let form = document.querySelector('.login-form')
+        let inputs = form.querySelectorAll('input')
+        check(inputs[0].autocomplete === 'username', 'Username autocomplete is incorrect')
+        check(inputs[1].autocomplete === 'current-password', 'Password autocomplete is incorrect')
+        setInput(inputs[0], 'owner')
+        setInput(inputs[1], 'password')
+        await waitFor(() => !form.querySelector('button').disabled, 'Login did not become ready')
+
+        form.requestSubmit()
+        form.requestSubmit()
+        await waitFor(() => logins.length === 1, 'Duplicate login request was sent')
+        check(form.querySelector('button').disabled, 'Login button stayed enabled while submitting')
+        logins[0].resolve(Response.json({ detail: 'Database information' }, { status: 401 }))
+        await waitFor(() => form.querySelector('[role="alert"]'), 'Login error did not render')
+        check(form.querySelector('[role="alert"]').textContent === 'Sign-in failed',
+          'Login error exposed server details')
+
+        form.requestSubmit()
+        await waitFor(() => logins.length === 2, 'Login retry was not sent')
+        logins[1].resolve(Response.json({ access_token: 'test-token', token_type: 'bearer' }))
+        await waitFor(() => document.body.innerText.includes('Private task'), 'Protected data did not render')
+
+        rejectProtectedRequests = true
+        document.querySelector('.task-filters button:last-child').click()
+        await waitFor(() => document.querySelector('.login-form'), 'Protected 401 did not sign out')
+        check(!document.body.innerText.includes('Private task'), 'Protected task data survived logout')
+        check(!document.querySelector('.summary-cards'), 'Protected summary data survived logout')
+
+        result.dataset.result = 'pass'
+        result.textContent = 'PASS: Authentication is in memory and protected 401 responses clear data.'
+      } catch (error) {
+        result.dataset.result = 'fail'
+        result.textContent = 'FAIL: ' + error.message
+      }
+    </script>
+  </body>
+</html>

@@ -38,6 +38,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://workflow:ci-only-password@localhost:5432/workflow_tracker_test
       TEST_DATABASE_URL: postgresql+psycopg://workflow:ci-only-password@localhost:5432/workflow_tracker_test
+      AUTH_SECRET_KEY: ci-only-auth-secret-key-with-at-least-32-characters
 
     steps:
       - name: Check out repository
@@ -64,7 +65,7 @@ jobs:
         run: python -m alembic check
 
   frontend:
-    name: Frontend production build
+    name: Frontend build and browser tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -89,6 +90,9 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Run frontend browser tests
+        run: npm run test:browser
+
   compose:
     name: Compose validation and API image build
     runs-on: ubuntu-latest
@@ -96,6 +100,7 @@ jobs:
 
     env:
       POSTGRES_PASSWORD: ci-only-password
+      AUTH_SECRET_KEY: ci-only-auth-secret-key-with-at-least-32-characters
 
     steps:
       - name: Check out repository
@@ -114,6 +119,7 @@ jobs:
 
     env:
       POSTGRES_PASSWORD: ci-only-password
+      AUTH_SECRET_KEY: ci-only-auth-secret-key-with-at-least-32-characters
 
     steps:
       - name: Check out repository
