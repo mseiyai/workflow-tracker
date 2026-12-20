@@ -1,6 +1,8 @@
 # Issue 012: Authenticate Workflow Tracker users
 
-Status: ready
+Status: verified
+
+Tracked in [GitHub Issue #5](https://github.com/mseiyai/workflow-tracker/issues/5).
 
 ## User story
 
@@ -78,6 +80,8 @@ has the full procedure.
 
 ## Evidence
 
+### Local development
+
 Local first-user provisioning verification on the authentication feature branch:
 
 - Before implementation, the focused suite showed that configured startups
@@ -94,4 +98,54 @@ Local first-user provisioning verification on the authentication feature branch:
   check verified hidden input and confirmation in the hash-generation command.
 - Render deployment and account creation were outside local verification.
 
-Do not commit.
+The local milestone had 81 backend tests. Two later regression tests checked
+that startup tolerates unrelated `BOOTSTRAP_` environment variables and that
+the test subprocess still detects either provisioning credential with Python
+assertions disabled. The final main CI suite therefore ran 83 backend tests.
+
+## Final completion checkpoint
+
+### Merge and hosted CI
+
+- [x] [PR #6](https://github.com/mseiyai/workflow-tracker/pull/6) merged into
+  `main` as `c8120fd4f1bee30c6f4a1791a327c24a66592135`.
+- [x] All four jobs passed in [main CI run 50617598513](https://github.com/mseiyai/workflow-tracker/actions/runs/50617598513).
+- [x] All 83 backend tests passed. `alembic check` detected no schema drift.
+- [x] The frontend production build and browser tests passed.
+- [x] Docker Compose validation passed.
+- [x] The container image build and both the standard and first-user
+  provisioning smoke tests passed.
+- [x] Reviewed both `upgrade()` and `downgrade()` in the
+  [users migration](../migrations/versions/797d34e38a19_add_users.py).
+  Downgrade verification for the release was a source review.
+
+### Public production endpoint observations
+
+Read-only checks used the [production service](https://workflow-tracker-bao4.onrender.com/).
+
+- [x] `GET /health` returned HTTP 200 with status `ok`.
+- [x] `GET /version` returned `c8120fd4f1be`, matching the deployed
+  authentication commit.
+- [x] Anonymous `GET /tasks` returned HTTP 401.
+- [x] Anonymous `GET /summary` returned HTTP 401.
+- [x] Anonymous `GET /auth/me` returned HTTP 401.
+
+### User-confirmed production browser and Render checks
+
+- [x] Owner login succeeded and both original production tasks were visible.
+- [x] The owner created a third task while authenticated.
+- [x] Logout and subsequent login succeeded.
+- [x] Both temporary variables, `BOOTSTRAP_USERNAME` and
+  `BOOTSTRAP_PASSWORD_HASH`, were removed. `AUTH_SECRET_KEY` and
+  `DATABASE_URL` were retained.
+- [x] Fresh login succeeded after redeployment.
+- [x] The Render web service was independently restarted, and login succeeded
+  after the restart.
+- [x] All three production tasks persisted without duplicates. Task statuses
+  and all five summary cards were unchanged.
+
+### Authentication limitations
+
+Authenticated users share the same task list. Per-user task ownership, roles,
+tenant isolation, and password reset remain outside this lesson. See the
+[documented deployment limitations](../README.md#deployment-limitations).
