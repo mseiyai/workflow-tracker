@@ -10,7 +10,14 @@ from sqlalchemy.engine import make_url
 
 from backend.app import create_app
 from backend.database import create_session_factory
-from backend.db_models import Task
+from backend.auth import hash_password
+from backend.db_models import Task, UserRecord
+from backend.repository import UserRepository
+
+
+TEST_PASSWORD = "test-only-password"
+TEST_SECRET = "test-only-auth-secret-key-with-32-characters"
+TEST_USERNAME = "test-owner"
 
 
 def require_test_database(name):
@@ -50,6 +57,7 @@ class PostgresApiTests(unittest.TestCase):
         with self.session_factory.begin() as session:
             require_test_database(session.scalar(text("SELECT current_database()")))
             session.execute(delete(Task))
+            session.execute(delete(UserRecord))
 
     def insert_tasks(self, *tasks):
         with self.session_factory.begin() as session:
@@ -60,7 +68,27 @@ class PostgresApiTests(unittest.TestCase):
                 {"id": row.id, "title": row.title, "status": row.status} for row in rows
             ]
 
-    def make_client(self):
+    def insert_user(self, username=TEST_USERNAME, password=TEST_PASSWORD, *, is_active=True):
+        with self.session_factory.begin() as session:
+            return UserRepository(session).create_user(
+                username, hash_password(password), is_active=is_active
+            ).id
+
+    def make_client(self, *, authenticated=True):
+        environment = patch.dict(os.environ, {"AUTH_SECRET_KEY": TEST_SECRET})
+        environment.start()
+        self.addCleanup(environment.stop)
         client = TestClient(create_app(session_factory=self.session_factory))
         self.addCleanup(client.close)
+        if authenticated:
+            with self.session_factory() as session:
+                if UserRepository(session).get_by_username(TEST_USERNAME) is None:
+                    self.insert_user()
+            response = client.post(
+                "/auth/token",
+                data={"username": TEST_USERNAME, "password": TEST_PASSWORD},
+            )
+            if response.status_code != 200:
+                raise AssertionError(f"Test login failed: {response.status_code} {response.text}")
+            client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
         return client

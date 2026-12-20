@@ -2,10 +2,10 @@
 
 A small-business application for tracking orders, quotations, and deliveries.
 
-Current lesson: deploy the full-stack application on Render.
+Current lesson: add user authentication.
 
 Product requirements: docs/product.md
-Current issue: issues/011-render-deployment.md
+Current issue: issues/012-user-authentication.md
 
 Planned stack: React/TypeScript, FastAPI, PostgreSQL.
 
@@ -17,6 +17,10 @@ because Compose inserts it into the API's database URL. For a fresh database,
 you can generate a suitable value with `openssl rand -hex 24`. Keep the same
 password when reusing a volume because PostgreSQL applies it during initial
 database setup.
+
+Set `AUTH_SECRET_KEY` in the ignored `.env` to a separate random signing secret.
+For local development, generate one with `openssl rand -hex 32`. Do not reuse a
+database password or commit the signing secret.
 
 `POSTGRES_DB` defaults to `workflow_tracker` for PostgreSQL, the API, and the
 seed service. If an existing volume uses a different database name, set
@@ -63,11 +67,26 @@ again.
 docker compose --profile tools run --rm seed
 ```
 
-To verify persistence on a running stack, create a test task and record its ID:
+Create the first local user from an interactive terminal. The command reads the
+password twice without displaying it and stores only an Argon2 hash.
 
 ```bash
-curl --fail --show-error -H 'Content-Type: application/json' \
-  --data '{"title":"Compose persistence check"}' http://127.0.0.1:8001/tasks
+docker compose exec api python -m backend.create_user owner
+```
+
+Sign in, then use the returned access token to verify authenticated persistence:
+
+```bash
+read -r -s -p 'Password: ' LOGIN_PASSWORD
+printf '%s' "$LOGIN_PASSWORD" | curl --fail --show-error \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'username=owner' --data-urlencode 'password@-' \
+  http://127.0.0.1:8001/auth/token
+unset LOGIN_PASSWORD
+export ACCESS_TOKEN='COPY_THE_RETURNED_ACCESS_TOKEN'
+curl --fail --show-error -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' --data '{"title":"Compose persistence check"}' \
+  http://127.0.0.1:8001/tasks
 docker compose down
 docker compose up -d --wait
 ```
@@ -77,7 +96,8 @@ ID, title, and status. `docker compose down` retains the `postgres_data`
 volume. Avoid `docker compose down -v`, which deletes it.
 
 ```bash
-curl --fail --show-error "http://127.0.0.1:8001/tasks/${TASK_ID}"
+curl --fail --show-error -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "http://127.0.0.1:8001/tasks/${TASK_ID}"
 ```
 
 Run the host tests below and `(cd frontend && npm run build)` to verify the
@@ -94,7 +114,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 export DATABASE_URL=postgresql+psycopg:///workflow_tracker
+export AUTH_SECRET_KEY="$(openssl rand -hex 32)"
 python -m alembic upgrade head
+python -m backend.create_user owner
 python -m backend.seed  # Optional sample tasks for an empty database
 fastapi dev backend/app.py --port 8001
 ```
@@ -121,11 +143,18 @@ Open [the interactive API docs](http://127.0.0.1:8001/docs) to try these routes:
 | --- | --- |
 | `GET /health` | Returns the API health status. |
 | `GET /version` | Returns the first 12 characters of the deployed commit, or `local`. |
+| `POST /auth/token` | Accepts form-encoded username and password and returns a 30-minute bearer token. |
+| `GET /auth/me` | Returns the authenticated user's public fields. |
 | `GET /tasks` | Lists tasks in order. Optionally filter with `?status=pending`. |
 | `GET /tasks/{task_id}` | Returns one task, or HTTP 404 if it does not exist. |
 | `GET /summary` | Returns task counts for the current store. |
 | `POST /tasks` | Takes `{"title":"Prepare invoice"}`. Returns the new pending task with HTTP 201. |
 | `PATCH /tasks/{task_id}/status` | Takes `{"status":"done"}`. Returns the updated task with HTTP 200, or HTTP 404 if it does not exist. |
+
+Task and summary routes require `Authorization: Bearer TOKEN`. Health, version,
+login, API documentation, and frontend files remain public. Browser tokens are
+held in memory only and disappear on sign-out, a protected HTTP 401 response,
+refresh, or tab closure.
 
 The supported statuses are `pending`, `in_progress`, and `done`. Creation
 trims surrounding whitespace from the title, which must contain 1–120
@@ -160,18 +189,24 @@ Run `python3 -m backend.tasks --status pending` to list only pending tasks.
 
 Create a dedicated PostgreSQL database named `workflow_tracker_test` before
 running integration tests. The suite applies existing Alembic migrations and
-deletes all task rows before each integration case. Use this database only for
+deletes all task and user rows before each integration case. Use this database only for
 tests.
 
 ```bash
 createdb workflow_tracker_test  # Once, if the database does not already exist
 export TEST_DATABASE_URL=postgresql+psycopg:///workflow_tracker_test
+export AUTH_SECRET_KEY=test-only-auth-secret-key-with-at-least-32-characters
+python -m unittest discover -s tests -p 'test_auth*.py' -v
+python -m unittest discover -s tests -p 'test_bootstrap_user.py' -v
 python -m unittest discover -s tests -p 'test_api*.py' -v
 python -m unittest discover -s tests -v
+(cd frontend && npm run build)
+(cd frontend && npm run test:browser)
 ```
 
 Without `TEST_DATABASE_URL`, the API integration tests are skipped and the pure
-unit tests still run.
+unit tests still run. Frontend browser tests require Chrome or Chromium; set
+`BROWSER` to its executable if it is not discoverable on `PATH`.
 
 ## PostgreSQL schema and seed
 
@@ -182,6 +217,7 @@ reviewing the migration, run the following against your intended database:
 ```bash
 python -m alembic upgrade head
 python -m backend.seed
+python -m backend.create_user owner
 ```
 
 The optional seed command imports the JSON fixture into an empty `tasks` table.
@@ -210,11 +246,14 @@ every push. The checks include starting the built image with a temporary
 PostgreSQL database and fetching the dashboard, a compiled asset, and an API
 response. To run the same check locally, build the image with the command above
 and run `bash tests/smoke_image.sh workflow-tracker:render`.
+Run it again with `--bootstrap` to verify first-user provisioning on a fresh,
+disposable database.
 
 Render automatically deploys commits after their CI checks pass. The service
 applies Alembic migrations under the existing PostgreSQL advisory lock, binds to
 Render's `PORT`, and uses `/health` as its health check. No manual seed is
-required.
+required. The Blueprint generates `AUTH_SECRET_KEY`; it is never stored in the
+repository.
 
 After deployment, replace the example URL and verify HTTPS, the dashboard, the
 API, and the deployed commit:
@@ -224,8 +263,8 @@ export APP_URL=https://workflow-tracker-example.onrender.com
 curl --fail --show-error "$APP_URL/"
 curl --fail --show-error "$APP_URL/health"
 curl --fail --show-error "$APP_URL/version"
-curl --fail --show-error "$APP_URL/tasks"
-curl --fail --show-error "$APP_URL/summary"
+curl --fail --show-error -H "Authorization: Bearer $ACCESS_TOKEN" "$APP_URL/tasks"
+curl --fail --show-error -H "Authorization: Bearer $ACCESS_TOKEN" "$APP_URL/summary"
 git rev-parse --short=12 HEAD
 ```
 
@@ -234,9 +273,53 @@ service without replacing the database, and fetch that task again to verify
 persistence. Confirm that `/version` matches the intended commit before using
 the deployment.
 
+### Provision the first Render user
+
+Render's free web service has no interactive shell. Provision the initial user
+from the service's environment after a build containing this feature is ready.
+Generate the hash in a private local terminal from the repository root with the
+project virtual environment active and its requirements installed:
+
+```bash
+python -m backend.generate_password_hash
+```
+
+Enter and confirm a strong, unique password at the hidden prompts. Copy the
+complete Argon2id hash that the command prints and treat it as a secret. Keep
+the hash and password out of Git, `render.yaml`, shared terminal output, and
+deployment logs.
+
+1. In the Render Dashboard, select the `workflow-tracker` **web service**, open
+   **Environment**, and edit **Environment Variables**.
+2. Add `BOOTSTRAP_USERNAME` with the desired username. Add
+   `BOOTSTRAP_PASSWORD_HASH` with the complete hash as the literal value,
+   including every dollar sign. Leave it unquoted and keep the plaintext
+   password on your local side.
+3. Save both changes together with **Save and deploy** to use the existing build
+   containing this feature. Startup applies migrations, then creates the account
+   if the entire users table is empty. A populated table, including one with
+   only inactive users, is left untouched. Invalid or incomplete settings stop
+   startup with a redacted error.
+4. Once healthy, open the dashboard over HTTPS and sign in with the username
+   and original password. Remove **both** bootstrap variables, save with
+   **Save and deploy**, and verify that the same account still signs in.
+   Delete the variables rather than leaving empty values. Leaving a valid pair
+   configured could provision that identity again if the users table is later
+   emptied or the database is replaced.
+
+Keep both services on their Free plans and use the existing private database
+connection. See [Render's environment settings](https://render.com/docs/configure-environment-variables)
+and [Free service limitations](https://render.com/docs/free).
+
+Local verification used disposable PostgreSQL databases. The provisioning tests
+covered concurrent startup, account and task preservation, and redacted
+configuration and database errors. Both container smoke modes passed, including
+first login on a freshly migrated database with `--bootstrap`.
+
 ### Deployment limitations
 
-- The application has no authentication and must not contain real customer data.
+- Authentication does not yet provide roles, per-user task ownership, tenant
+  isolation, token revocation, refresh tokens, or password reset.
 - [Render Free Postgres](https://render.com/docs/free#free-postgres) becomes
   inaccessible 30 days after creation. Render deletes the database and its
   data 14 days later unless the database is upgraded to a paid plan. The free

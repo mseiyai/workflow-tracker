@@ -8,7 +8,7 @@ from sqlalchemy.schema import CreateTable
 
 import postgres_fixture
 from backend.database import Base, database_engine, database_url
-from backend.db_models import Task
+from backend.db_models import Task, UserRecord
 from backend.seed import seed_tasks
 from postgres_fixture import parse_test_database_url
 
@@ -123,6 +123,16 @@ class DatabaseTests(unittest.TestCase):
             [(index.name, list(index.columns.keys())) for index in table.indexes],
             [("ix_tasks_status", ["status"])],
         )
+
+    def test_user_schema_compiles_for_postgresql(self):
+        table = Base.metadata.tables["users"]
+        self.assertIs(UserRecord.__table__, table)
+        ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+        self.assertIn("INTEGER GENERATED ALWAYS AS IDENTITY", ddl)
+        self.assertIn("VARCHAR(100) NOT NULL", ddl)
+        self.assertIn("password_hash TEXT NOT NULL", ddl)
+        self.assertIn("is_active BOOLEAN DEFAULT true NOT NULL", ddl)
+        self.assertIn("CONSTRAINT uq_users_username UNIQUE (username)", ddl)
 
     def test_seed_uses_generated_ids_and_skips_nonempty_table(self):
         seed_file = Path(__file__).resolve().parents[1] / "data" / "tasks.json"

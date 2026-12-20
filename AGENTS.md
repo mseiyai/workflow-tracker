@@ -116,3 +116,19 @@ Treat these as blocking findings:
 - Model changes without an Alembic migration
 - Tests that silently skip when PostgreSQL is unavailable
 - Broad GitHub Actions write permissions without a documented need
+
+## Authentication security
+
+- Hash passwords with Argon2.
+- Never store, log, or return plaintext passwords.
+- Authentication secrets must come from environment configuration.
+- Never provide production fallback signing secrets.
+- Explicitly restrict JWT algorithms, issuer, and audience.
+- Require expiration and other mandatory JWT claims.
+- Keep access tokens short-lived and free of sensitive information.
+- Return identical public errors for unknown usernames and wrong passwords.
+- Keep health checks public and free of sensitive information.
+- Never persist bearer tokens in localStorage or sessionStorage.
+- Never include access tokens in URLs or logs.
+- Authentication establishes identity.
+- Business-level authorization belongs to a separate issue.

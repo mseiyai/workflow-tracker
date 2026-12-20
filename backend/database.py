@@ -26,7 +26,7 @@ def database_url() -> str | URL:
 
 
 def database_engine() -> Engine:
-    return create_engine(database_url())
+    return create_engine(database_url(), hide_parameters=True)
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
